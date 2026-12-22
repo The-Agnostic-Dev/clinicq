@@ -1,6 +1,6 @@
 import type { Ticket, TicketStatus } from '$lib/types';
 import { clinicToday } from '$lib/time';
-import { estimateWaitMinutes } from '$lib/waits';
+import { estimateWaitMinutes, waitingTickets } from '$lib/waits';
 import { getDb, stamp } from './db';
 import { getDoctor } from './doctors';
 import { onDutyDoctors } from './roster';
@@ -55,7 +55,15 @@ export function listTickets(day = clinicToday()): Ticket[] {
 	const rows = getDb()
 		.prepare(`${SELECT_TICKETS} WHERE t.day = ? ORDER BY t.number`)
 		.all(day) as TicketRow[];
-	return rows.map(toTicket);
+	const tickets = rows.map(toTicket);
+	const waiting = waitingTickets(tickets);
+	const doctors = onDutyDoctors();
+	return tickets.map((ticket) => {
+		const ahead = waiting.findIndex((t) => t.id === ticket.id);
+		return ahead === -1
+			? ticket
+			: { ...ticket, estWaitMinutes: estimateWaitMinutes(ahead, doctors) };
+	});
 }
 
 export function getTicket(id: number): Ticket | null {
