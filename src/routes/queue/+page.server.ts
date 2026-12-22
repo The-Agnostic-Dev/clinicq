@@ -5,13 +5,37 @@ import { onDutyDoctors } from '$lib/server/roster';
 import { addDays, clinicToday } from '$lib/time';
 import type { Actions, Load } from '@sveltejs/kit';
 
+const averageConsultMinutes = (doctors: ReturnType<typeof onDutyDoctors>): number => {
+	if (doctors.length === 0) return 0;
+	const total = doctors.reduce((sum, entry) => {
+		const candidate = entry as unknown as {
+			consultMinutes?: number;
+			doctor?: { consultMinutes?: number };
+		};
+		const minutes = candidate.consultMinutes ?? candidate.doctor?.consultMinutes;
+		return typeof minutes === 'number' ? sum + minutes : sum;
+	}, 0);
+	return total / doctors.length;
+};
+
+const recomputeWaits = (tickets: ReturnType<typeof listTickets>, minutesPerPatient: number) => {
+	const waiting = tickets.filter((ticket) => ticket.status === 'waiting');
+	return tickets.map((ticket) => {
+		const position = waiting.indexOf(ticket);
+		if (position === -1) return ticket;
+		return { ...ticket, estWaitMinutes: Math.round(position * minutesPerPatient) };
+	});
+};
+
 export const load: Load = () => {
 	const today = clinicToday();
+	const doctors = onDutyDoctors();
+	const minutesPerPatient = averageConsultMinutes(doctors);
 	return {
 		today,
-		todayTickets: listTickets(today),
-		yesterdayTickets: listTickets(addDays(today, -1)),
-		doctors: onDutyDoctors()
+		todayTickets: recomputeWaits(listTickets(today), minutesPerPatient),
+		yesterdayTickets: recomputeWaits(listTickets(addDays(today, -1)), minutesPerPatient),
+		doctors
 	};
 };
 
