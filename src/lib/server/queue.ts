@@ -55,12 +55,24 @@ export function listTickets(day = clinicToday()): Ticket[] {
 	const rows = getDb()
 		.prepare(`${SELECT_TICKETS} WHERE t.day = ? ORDER BY t.number`)
 		.all(day) as TicketRow[];
-	return rows.map(toTicket);
+	const doctors = onDutyDoctors();
+	let waitingAhead = 0;
+	return rows.map((row) => {
+		const ticket = toTicket(row);
+		if (ticket.status === 'waiting') {
+			ticket.estWaitMinutes = estimateWaitMinutes(waitingAhead, doctors);
+			waitingAhead += 1;
+		} else {
+			ticket.estWaitMinutes = 0;
+		}
+		return ticket;
+	});
 }
 
 export function getTicket(id: number): Ticket | null {
 	const row = getDb().prepare(`${SELECT_TICKETS} WHERE t.id = ?`).get(id) as TicketRow | undefined;
-	return row ? toTicket(row) : null;
+	if (!row) return null;
+	return listTickets(row.day).find((ticket) => ticket.id === id) ?? toTicket(row);
 }
 
 export interface NewTicket {
