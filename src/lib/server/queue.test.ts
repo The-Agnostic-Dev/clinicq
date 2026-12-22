@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { clinicToday } from '$lib/time';
-import { formatWait } from '$lib/waits';
+import { formatWait } from '$lib/format';
 import { actions } from '../../routes/doctors/+page.server';
 import { authenticate } from './auth';
 import { getDb } from './db';
