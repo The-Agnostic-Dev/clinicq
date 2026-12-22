@@ -1,8 +1,9 @@
 import type { Ticket } from './types';
 
-/** Display order for queue boards: by ticket code. */
+/** Display order for queue boards: longest-waiting first, then by ticket number. */
 export function byCode(a: Ticket, b: Ticket): number {
-	return a.code.localeCompare(b.code);
+	const byIssuedAt = a.issuedAt.localeCompare(b.issuedAt);
+	return byIssuedAt !== 0 ? byIssuedAt : a.number - b.number;
 }
 
 export function waitingTickets(tickets: Ticket[]): Ticket[] {

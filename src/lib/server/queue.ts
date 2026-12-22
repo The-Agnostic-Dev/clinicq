@@ -113,7 +113,7 @@ export function callNext(doctorId: number, day = clinicToday()): QueueResult {
 	}
 
 	const next = db
-		.prepare(`SELECT id FROM tickets WHERE day = ? AND status = 'waiting' ORDER BY number LIMIT 1`)
+		.prepare(`SELECT id FROM tickets WHERE day = ? AND status = 'waiting' ORDER BY issued_at, number LIMIT 1`)
 		.get(day) as { id: number } | undefined;
 	if (!next) return { ok: false, error: 'Nobody is waiting.' };
 
