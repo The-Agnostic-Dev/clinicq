@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { clinicToday } from '$lib/time';
+import { formatWait } from '$lib/waits';
 import { actions } from '../../routes/doctors/+page.server';
 import { authenticate } from './auth';
 import { getDb } from './db';
@@ -97,5 +98,51 @@ describe('walk-in queue', () => {
 		const waiting = listTickets().find((t) => t.status === 'waiting')!;
 		const result = markNoShow(waiting.id);
 		expect(result.ok && result.ticket.status).toBe('no_show');
+	});
+
+	it('shows the live wait for each patient in line', () => {
+		const waiting = listTickets().filter((t) => t.status === 'waiting');
+		const [first, second, third] = waiting;
+		expect(first.code).toBe('A7');
+		expect(first.estWaitMinutes).toBe(0);
+		expect(formatWait(first.estWaitMinutes)).toBe('Next');
+		expect(second.code).toBe('A8');
+		expect(second.estWaitMinutes).toBe(6);
+		expect(third.code).toBe('A9');
+		expect(third.estWaitMinutes).toBe(11);
+	});
+
+	it('counts down as people ahead are seen or leave without waiting', () => {
+		const served = callNext(2);
+		expect(served.ok).toBe(true);
+		if (served.ok) expect(finishTicket(served.ticket.id).ok).toBe(true);
+
+		let waiting = listTickets().filter((t) => t.status === 'waiting');
+		expect(waiting.map((t) => t.code)).toEqual(['A8', 'A9']);
+		expect(waiting.map((t) => t.estWaitMinutes)).toEqual([0, 6]);
+
+		const left = markNoShow(waiting[0].id);
+		expect(left.ok).toBe(true);
+
+		waiting = listTickets().filter((t) => t.status === 'waiting');
+		expect(waiting.map((t) => t.code)).toEqual(['A9']);
+		expect(waiting.map((t) => t.estWaitMinutes)).toEqual([0]);
+	});
+
+	it("recalculates every waiting estimate when a doctor's consultation time changes", async () => {
+		const user = authenticate('ifeoma', DEMO_PASSWORD)!;
+		const form = new FormData();
+		form.set('id', '1');
+		form.set('consultMinutes', '30');
+		form.set('breakStart', '13:00');
+		form.set('breakEnd', '13:30');
+		form.set('fee', '15000');
+		const request = new Request('http://localhost/doctors', { method: 'POST', body: form });
+		const result = await actions.saveSchedule({ request, locals: { user } } as never);
+		expect(result).toMatchObject({ message: "Saved Dr Adaeze Okonkwo's schedule." });
+
+		const waiting = listTickets().filter((t) => t.status === 'waiting');
+		expect(waiting.map((t) => t.code)).toEqual(['A7', 'A8', 'A9']);
+		expect(waiting.map((t) => t.estWaitMinutes)).toEqual([0, 7, 14]);
 	});
 });
