@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { clinicToday } from '$lib/time';
+import { estimateWaitMinutes } from '$lib/waits';
 import { actions } from '../../routes/doctors/+page.server';
 import { authenticate } from './auth';
 import { getDb } from './db';
-import { setOffToday } from './doctors';
+import { listDoctors, setOffToday, updateSchedule } from './doctors';
 import { callNext, finishTicket, issueTicket, listTickets, markNoShow } from './queue';
 import { getRoster, invalidateRoster, onDutyDoctors } from './roster';
 import { DEMO_PASSWORD, seedDemoData } from './seed';
@@ -40,6 +41,48 @@ describe('walk-in queue', () => {
 		const ticket = issueTicket({ patientName: 'Chidi Eke', phone: '08030000003', reason: '' });
 		expect(waiting).toBeGreaterThan(0);
 		expect(ticket.estWaitMinutes).toBeGreaterThan(0);
+	});
+
+	it('shows each waiting patient a wait based on the people still ahead of them', () => {
+		const waiting = listTickets().filter((t) => t.status === 'waiting');
+		expect(waiting.length).toBeGreaterThan(0);
+		const doctors = onDutyDoctors();
+		waiting.forEach((ticket, index) => {
+			expect(ticket.estWaitMinutes).toBe(estimateWaitMinutes(index, doctors));
+		});
+	});
+
+	it('recomputes the wait so the next patient drops to zero after the people ahead are served', () => {
+		const waiting = listTickets().filter((t) => t.status === 'waiting');
+		const last = waiting[waiting.length - 1];
+		expect(last.estWaitMinutes).toBeGreaterThan(0);
+
+		for (let i = 0; i < waiting.length - 1; i++) {
+			const called = callNext(2);
+			expect(called.ok).toBe(true);
+			if (called.ok) expect(finishTicket(called.ticket.id).ok).toBe(true);
+		}
+
+		const next = listTickets().find((t) => t.id === last.id)!;
+		expect(next.estWaitMinutes).toBe(0);
+	});
+
+	it('recomputes the wait for everyone waiting when a doctor consultation time changes', () => {
+		const before = listTickets().filter((t) => t.status === 'waiting');
+		expect(before.some((t) => t.estWaitMinutes > 0)).toBe(true);
+
+		for (const doctor of listDoctors()) {
+			updateSchedule(doctor.id, {
+				consultMinutes: doctor.consultMinutes + 10,
+				breakStart: doctor.breakStart,
+				breakEnd: doctor.breakEnd,
+				feeKobo: doctor.feeKobo
+			});
+		}
+		invalidateRoster();
+
+		const after = listTickets().filter((t) => t.status === 'waiting');
+		expect(after.map((t) => t.estWaitMinutes)).not.toEqual(before.map((t) => t.estWaitMinutes));
 	});
 
 	it('calls the longest-waiting patient to a free doctor', () => {
