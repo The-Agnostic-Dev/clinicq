@@ -3,13 +3,16 @@ import { clinicToday } from '$lib/time';
 import { actions } from '../../routes/doctors/+page.server';
 import { authenticate } from './auth';
 import { getDb } from './db';
-import { setOffToday } from './doctors';
+import { getDoctor, setOffToday, updateSchedule } from './doctors';
 import { callNext, finishTicket, issueTicket, listTickets, markNoShow } from './queue';
 import { getRoster, invalidateRoster, onDutyDoctors } from './roster';
 import { DEMO_PASSWORD, seedDemoData } from './seed';
 
 describe('walk-in queue', () => {
-	beforeEach(() => seedDemoData(getDb()));
+	beforeEach(() => {
+		seedDemoData(getDb());
+		invalidateRoster();
+	});
 
 	it('numbers tickets for the day in order', () => {
 		const before = listTickets().length;
@@ -97,5 +100,57 @@ describe('walk-in queue', () => {
 		const waiting = listTickets().find((t) => t.status === 'waiting')!;
 		const result = markNoShow(waiting.id);
 		expect(result.ok && result.ticket.status).toBe('no_show');
+	});
+
+	it('lowers estimates as patients ahead are seen or leave', () => {
+		issueTicket({ patientName: 'Ada Obi', phone: '08030000001', reason: 'Cough' });
+		issueTicket({ patientName: 'Bayo Ade', phone: '08030000002', reason: '' });
+		const last = issueTicket({ patientName: 'Chidi Eke', phone: '08030000003', reason: '' });
+		expect(last.code).toBe('A12');
+
+		const expectWait = (minutes: number) => {
+			const waiting = listTickets().filter((t) => t.status === 'waiting');
+			expect(waiting[0]?.estWaitMinutes).toBe(0);
+			expect(waiting.find((t) => t.id === last.id)?.estWaitMinutes).toBe(minutes);
+		};
+		const serveNext = (code: string) => {
+			const result = callNext(2);
+			expect(result.ok).toBe(true);
+			if (result.ok) {
+				expect(result.ticket.code).toBe(code);
+				expect(finishTicket(result.ticket.id).ok).toBe(true);
+			}
+		};
+
+		expectWait(28);
+		serveNext('A7');
+		expectWait(22);
+		expect(markNoShow(listTickets().find((t) => t.code === 'A8')!.id).ok).toBe(true);
+		expectWait(17);
+		expect(markNoShow(listTickets().find((t) => t.code === 'A9')!.id).ok).toBe(true);
+		expectWait(11);
+		serveNext('A10');
+		expectWait(6);
+		serveNext('A11');
+		expectWait(0);
+	});
+
+	it('recalculates waiting estimates when consultation times change', () => {
+		const waitingEstimates = () =>
+			listTickets()
+				.filter((t) => t.status === 'waiting')
+				.map((t) => t.estWaitMinutes);
+		expect(waitingEstimates()).toEqual([0, 6, 11]);
+
+		const doctor = getDoctor(1)!;
+		expect(doctor.consultMinutes).toBe(15);
+		try {
+			updateSchedule(1, { ...doctor, consultMinutes: 30 });
+			invalidateRoster();
+			expect(waitingEstimates()).toEqual([0, 7, 14]);
+		} finally {
+			updateSchedule(1, doctor);
+			invalidateRoster();
+		}
 	});
 });

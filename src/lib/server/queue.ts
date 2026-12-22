@@ -55,7 +55,15 @@ export function listTickets(day = clinicToday()): Ticket[] {
 	const rows = getDb()
 		.prepare(`${SELECT_TICKETS} WHERE t.day = ? ORDER BY t.number`)
 		.all(day) as TicketRow[];
-	return rows.map(toTicket);
+	const tickets = rows.map(toTicket);
+	const waiting = tickets.filter((ticket) => ticket.status === 'waiting');
+	const doctors = onDutyDoctors();
+	return tickets.map((ticket) => {
+		const ahead = waiting.findIndex((t) => t.id === ticket.id);
+		return ahead === -1
+			? ticket
+			: { ...ticket, estWaitMinutes: estimateWaitMinutes(ahead, doctors) };
+	});
 }
 
 export function getTicket(id: number): Ticket | null {
